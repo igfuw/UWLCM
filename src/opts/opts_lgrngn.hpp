@@ -10,6 +10,7 @@
 #include <boost/assign/ptr_map_inserter.hpp>  // for 'ptr_map_insert()'
 
 #include "opts_common.hpp"
+#include "../detail/dry_distros.hpp"
 
 #include <libcloudph++/lgrngn/opts.hpp>
 #include <libcloudph++/lgrngn/backend.hpp>
@@ -58,7 +59,7 @@ void setopts_micro(
     ("backend", po::value<std::string>()->required() , "one of: CUDA, multi_CUDA, OpenMP, serial")
     ("async", po::value<bool>()->default_value(true), "use CPU for advection while GPU does micro (ignored if backend != CUDA)")
     ("sd_conc", po::value<unsigned long long>()->required() , "super-droplet number per grid cell (unsigned long long)")
-    ("sd_const_multi", po::value<double>()->default_value(rt_params.cloudph_opts_init.sd_const_multi) , "multiplicity in constant multiplicity mode (double)")
+    ("sd_const_multi", po::value<double>()->default_value(0) , "multiplicity in constant multiplicity mode (double)")
     // processes
     ("adve", po::value<bool>()->default_value(rt_params.cloudph_opts.adve) , "particle advection     (1=on, 0=off)")
     ("sedi", po::value<bool>()->default_value(rt_params.cloudph_opts.sedi) , "particle sedimentation (1=on, 0=off)")
@@ -123,8 +124,9 @@ void setopts_micro(
   rt_params.cloudph_opts_init.th_dry = false;
   rt_params.cloudph_opts_init.const_p = true;
 
-  rt_params.cloudph_opts_init.sd_conc = vm["sd_conc"].as<unsigned long long>();
-  rt_params.cloudph_opts_init.sd_const_multi = vm["sd_const_multi"].as<double>();
+  // total number of SDs per cell, split between dry_distros below
+  const unsigned long long sd_conc = vm["sd_conc"].as<unsigned long long>();
+  const unsigned long long sd_const_multi = vm["sd_const_multi"].as<double>();
 
   rt_params.cloudph_opts_init.rd_min = vm["rd_min"].as<setup::real_t>();
   rt_params.cloudph_opts_init.rd_max = vm["rd_max"].as<setup::real_t>();
@@ -147,9 +149,10 @@ void setopts_micro(
     if(user_params.n1_stp*si::cubic_metres >= 0 && user_params.n2_stp*si::cubic_metres >= 0 && user_params.kappa1 == user_params.kappa2) {
         throw std::runtime_error("UWLCM: cannot emplace two modes with same kappa");
     }
+    std::vector<detail::dry_distro_spec_t<thrust_real_t>> dry_distro_specs;
     if(user_params.n1_stp*si::cubic_metres >= 0) {
-      rt_params.cloudph_opts_init.dry_distros.emplace(
-        libcloudphxx::lgrngn::kappa_soluble_fraction_t<thrust_real_t>(user_params.kappa1, user_params.soluble_fraction1),
+      dry_distro_specs.push_back({
+        thrust_real_t(user_params.kappa1), thrust_real_t(user_params.soluble_fraction1),
         std::make_shared<setup::log_dry_radii<thrust_real_t>> (
           user_params.mean_rd1,
           thrust_real_t(1.0e-6) * si::metres,
@@ -158,11 +161,11 @@ void setopts_micro(
           user_params.n1_stp,
           thrust_real_t(0) / si::cubic_metres
         )
-      );
+      });
     } 
     if(user_params.n2_stp*si::cubic_metres >= 0) {
-      rt_params.cloudph_opts_init.dry_distros.emplace(
-        libcloudphxx::lgrngn::kappa_soluble_fraction_t<thrust_real_t>(user_params.kappa2, user_params.soluble_fraction2),
+      dry_distro_specs.push_back({
+        thrust_real_t(user_params.kappa2), thrust_real_t(user_params.soluble_fraction2),
         std::make_shared<setup::log_dry_radii<thrust_real_t>> (
           thrust_real_t(1.0e-6) * si::metres,
           user_params.mean_rd2,
@@ -171,11 +174,11 @@ void setopts_micro(
           thrust_real_t(0) / si::cubic_metres,
           user_params.n2_stp
         )
-      );
+      });
     } 
     if(user_params.n1_stp*si::cubic_metres < 0 && user_params.n2_stp*si::cubic_metres < 0) {
-      rt_params.cloudph_opts_init.dry_distros.emplace(
-        libcloudphxx::lgrngn::kappa_soluble_fraction_t<thrust_real_t>(case_ptr->kappa, case_ptr->soluble_fraction),
+      dry_distro_specs.push_back({
+        thrust_real_t(case_ptr->kappa), thrust_real_t(case_ptr->soluble_fraction),
         std::make_shared<setup::log_dry_radii<thrust_real_t>> (
           case_ptr->mean_rd1,
           case_ptr->mean_rd2,
@@ -184,8 +187,13 @@ void setopts_micro(
           user_params.case_n_stp_multiplier * case_ptr->n1_stp,
           user_params.case_n_stp_multiplier * case_ptr->n2_stp
         )
-      );
+      });
     }
+
+    rt_params.cloudph_opts_init.dry_distros = detail::make_dry_distros(
+      dry_distro_specs, sd_conc, sd_const_multi,
+      rt_params.cloudph_opts_init.rd_min >= 0 && rt_params.cloudph_opts_init.rd_max >= 0
+    );
  
     // GCCNs using a fitted lognormal function to Jensen and Nugent, JAS 2016
     /*
@@ -359,16 +367,18 @@ void setopts_micro(
       */
 
       rt_params.cloudph_opts.src_dry_distros.emplace(
-        libcloudphxx::lgrngn::kappa_soluble_fraction_t<thrust_real_t>(thrust_real_t(1.28), thrust_real_t(1.)),
         std::make_tuple(
-          std::make_shared<setup::log_dry_radii_gccn<thrust_real_t>> (
-            log(0.8e-6),      // minimum radius
-            log(10e-6),   // maximum radius
-            rt_params.gccn / rt_params.dt // concenctration multiplier
-          ),
-          38, // number of SD created per cell (src_sd_conc)
-          1 // timestep interval at which source will be applied
-          )
+          thrust_real_t(1.28), // kappa
+          thrust_real_t(1.),   // soluble fraction
+          38, // number of SD created per cell (sd_conc)
+          0,  // sd_const_multi
+          1   // timestep interval at which source will be applied
+        ),
+        std::make_shared<setup::log_dry_radii_gccn<thrust_real_t>> (
+          log(0.8e-6),      // minimum radius
+          log(10e-6),   // maximum radius
+          rt_params.gccn / rt_params.dt // concenctration multiplier
+        )
       );
 
       // GCCN relaxation stuff
