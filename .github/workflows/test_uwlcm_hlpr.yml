@@ -82,13 +82,13 @@ jobs:
           cxx: "g++"
         - sgs: "iles"
           cmake_flags: "-DUWLCM_DISABLE='SMG;SMGANI'"
-          ctests: "api_test_iles"
+          ctests: "^api_test_iles(_diff)?$"
         - sgs: "smg"
           cmake_flags: "-DUWLCM_DISABLE='ILES;SMGANI'"
-          ctests: "api_test_smg"
+          ctests: "^api_test_smg(_diff)?$"
         - sgs: "smgani"
           cmake_flags: "-DUWLCM_DISABLE='ILES;SMG'"
-          ctests: "api_test_smgani"
+          ctests: "^api_test_smgani(_diff)?$"
         - build_type: "RelWithDebInfo"
           tar_name: "RelDbgPort"
         - build_type: "Debug"
@@ -147,7 +147,7 @@ jobs:
            cd tests && mkdir build &&
            cmake -B build -DCMAKE_CXX_COMPILER=${{matrix.cxx}} &&
            cmake --build build -j2 &&
-           cd build && ctest -R ${{matrix.ctests}} || cat Testing/Temporary/LastTest.log /
+           cd build && ctest -R '${{matrix.ctests}}' || cat Testing/Temporary/LastTest.log /
            "
 
   # moist_thermal done with libcloudph++ from the build_libcloudphxx job gives slightly different results, what causes the test to fail
