@@ -62,6 +62,14 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
     else
       params.cloudph_opts_init.x1 =  params.cloudph_opts_init.nx       * this->di;
 
+    // number of SDs per cell and multiplicity are defined per distribution
+    unsigned long long sd_conc = 0, sd_const_multi = 0;
+    for (auto const& kv : params.cloudph_opts_init.dry_distros)
+    {
+      sd_conc += std::get<2>(kv.first);
+      sd_const_multi = std::max(sd_const_multi, std::get<3>(kv.first));
+    }
+
     int n_sd_from_dry_sizes = 0;
     for (auto const& krcm : params.cloudph_opts_init.dry_sizes)
       for (auto const& rcm : krcm.second)
@@ -71,10 +79,10 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
     //int n_sd_from_src_dry_distros = params.cloudph_opts.src_sd_conc * params.cloudph_opts_init.src_z1 / params.cloudph_opts_init.z1 + 0.5;
     int n_sd_from_src_dry_distros = 0;
     for (auto const& kv : params.cloudph_opts.src_dry_distros)
-      n_sd_from_src_dry_distros += std::get<1>(kv.second); // src_sd_conc
+      n_sd_from_src_dry_distros += std::get<2>(kv.first); // sd_conc of the source
     n_sd_from_src_dry_distros *= params.cloudph_opts_init.src_z1 / params.cloudph_opts_init.z1;
 
-    const int n_sd_per_cell = params.cloudph_opts_init.sd_conc + n_sd_from_dry_sizes + n_sd_from_src_dry_distros;
+    const int n_sd_per_cell = sd_conc + n_sd_from_dry_sizes + n_sd_from_src_dry_distros;
 
     if(parent_t::n_dims == 2) // 2D
     {
@@ -83,7 +91,7 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
       params.cloudph_opts_init.z0 = this->dj / 2;
       params.cloudph_opts_init.z1 = (params.cloudph_opts_init.nz - .5) * this->dj;
 
-      if(params.cloudph_opts_init.sd_conc)
+      if(sd_conc)
       {
         if(params.cloudph_opts_init.sd_conc_large_tail)
           params.cloudph_opts_init.n_sd_max = 1.2 * params.cloudph_opts_init.nx * params.cloudph_opts_init.nz * n_sd_per_cell; // 1.2 to make space for large tail
@@ -91,7 +99,7 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
           params.cloudph_opts_init.n_sd_max = params.cloudph_opts_init.nx * params.cloudph_opts_init.nz * n_sd_per_cell;
       }
       else
-        params.cloudph_opts_init.n_sd_max = 1.2 * params.cloudph_opts_init.nx * params.cloudph_opts_init.nz * 1.e8 * params.cloudph_opts_init.dx * params.cloudph_opts_init.dz / params.cloudph_opts_init.sd_const_multi; // NOTE: hardcoded N_a=100/cm^3 !!
+        params.cloudph_opts_init.n_sd_max = 1.2 * params.cloudph_opts_init.nx * params.cloudph_opts_init.nz * 1.e8 * params.cloudph_opts_init.dx * params.cloudph_opts_init.dz / sd_const_multi; // NOTE: hardcoded N_a=100/cm^3 !!
         
       if(params.backend == libcloudphxx::lgrngn::multi_CUDA || this->mem->distmem.size()>1)
         params.cloudph_opts_init.n_sd_max *= 1.4; // more space for copied SDs
@@ -108,7 +116,7 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
       params.cloudph_opts_init.z0 = this->dk / 2;
       params.cloudph_opts_init.z1 = (params.cloudph_opts_init.nz - .5) * this->dk;
 
-      if(params.cloudph_opts_init.sd_conc)
+      if(sd_conc)
       {
         if(params.cloudph_opts_init.sd_conc_large_tail)
           params.cloudph_opts_init.n_sd_max = 1.2 * params.cloudph_opts_init.nx * params.cloudph_opts_init.ny * params.cloudph_opts_init.nz * n_sd_per_cell; // 1.2 to make space for large tail
@@ -116,7 +124,7 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
           params.cloudph_opts_init.n_sd_max =       params.cloudph_opts_init.nx * params.cloudph_opts_init.ny * params.cloudph_opts_init.nz * n_sd_per_cell; 
       }
       else
-        params.cloudph_opts_init.n_sd_max = 1.2 * params.cloudph_opts_init.nx * params.cloudph_opts_init.ny * params.cloudph_opts_init.nz * 1.e8 * params.cloudph_opts_init.dx * params.cloudph_opts_init.dy * params.cloudph_opts_init.dz / params.cloudph_opts_init.sd_const_multi; // hardcoded N_a=100/cm^3 !!
+        params.cloudph_opts_init.n_sd_max = 1.2 * params.cloudph_opts_init.nx * params.cloudph_opts_init.ny * params.cloudph_opts_init.nz * 1.e8 * params.cloudph_opts_init.dx * params.cloudph_opts_init.dy * params.cloudph_opts_init.dz / sd_const_multi; // hardcoded N_a=100/cm^3 !!
 
       if(params.backend == libcloudphxx::lgrngn::multi_CUDA || this->mem->distmem.size()>1)
         params.cloudph_opts_init.n_sd_max *= 1.3; // more space for copied SDs
@@ -170,9 +178,17 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
     this->record_aux_const("y1", "lgrngn", params.cloudph_opts_init.y1);  
     this->record_aux_const("z1", "lgrngn", params.cloudph_opts_init.z1);  
     this->record_aux_const("aerosol_independent_of_rhod", "lgrngn", params.cloudph_opts_init.aerosol_independent_of_rhod);  
-    this->record_aux_const("sd_conc", "lgrngn", params.cloudph_opts_init.sd_conc);  
+    {
+      unsigned long long sd_conc = 0, sd_const_multi = 0;
+      for (auto const& kv : params.cloudph_opts_init.dry_distros)
+      {
+        sd_conc += std::get<2>(kv.first);
+        sd_const_multi = std::max(sd_const_multi, std::get<3>(kv.first));
+      }
+      this->record_aux_const("sd_conc", "lgrngn", sd_conc); // sum over dry_distros
+      this->record_aux_const("sd_const_multi", "lgrngn", double(sd_const_multi)); // double, as it was before sd_const_multi was defined per distribution
+    }
     this->record_aux_const("sd_conc_large_tail", "lgrngn", params.cloudph_opts_init.sd_conc_large_tail);  
-    this->record_aux_const("sd_const_multi", "lgrngn", params.cloudph_opts_init.sd_const_multi);  
     this->record_aux_const("n_sd_max", "lgrngn", params.cloudph_opts_init.n_sd_max);  
     this->record_aux_const("dev_count", "lgrngn", params.cloudph_opts_init.dev_count);  
     this->record_aux_const("dev_id", "lgrngn", params.cloudph_opts_init.dev_id);  
