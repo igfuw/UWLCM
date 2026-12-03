@@ -24,7 +24,7 @@
  * - The function uses MPI-style barriers (`mem->barrier()`) to synchronize ranks during
  *   parallel initialization.
  * - `rank == 0` is responsible for assertions, setting up options, and recording auxiliary data.
- * - CUDA backend-specific options are adjusted automatically, including async mode.
+ * - The async mode is validated (and disabled for non-CUDA backends) during option parsing in setopts_micro.
  * - Microphysics options are recorded into groups like "lgrngn" and "user_params".
  */
 template <class ct_params_t>
