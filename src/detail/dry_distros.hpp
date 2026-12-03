@@ -50,6 +50,46 @@ namespace detail
     return std::max(last - first, 1) * dlnrd;
   }
 
+  // split sd_conc SDs into integer counts proportional to the weights, preserving the total
+  // (largest remainder method), with at least one SD per distribution
+  inline std::vector<unsigned long long> split_sd_conc(const std::vector<double> &weights, const unsigned long long sd_conc)
+  {
+    const std::size_t n = weights.size();
+    if (sd_conc < n)
+      throw std::runtime_error("UWLCM: sd_conc smaller than the number of aerosol distributions, each distribution needs at least one SD");
+
+    double tot = 0;
+    for (auto w : weights) tot += w;
+
+    std::vector<unsigned long long> cnt(n);
+    std::vector<double> rem(n);
+    unsigned long long assigned = 0;
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      const double quota = weights[i] / tot * sd_conc;
+      cnt[i] = quota;
+      rem[i] = quota - cnt[i];
+      assigned += cnt[i];
+    }
+
+    // hand out what is left after truncation to the largest remainders
+    std::vector<std::size_t> order(n);
+    for (std::size_t i = 0; i < n; ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&rem](std::size_t a, std::size_t b) { return rem[a] > rem[b]; });
+    for (std::size_t k = 0; assigned < sd_conc; ++k, ++assigned)
+      ++cnt[order[k % n]];
+
+    // each distribution gets at least one SD, taken from the one that has the most
+    for (std::size_t i = 0; i < n; ++i)
+      if (cnt[i] == 0)
+      {
+        --*std::max_element(cnt.begin(), cnt.end());
+        cnt[i] = 1;
+      }
+
+    return cnt;
+  }
+
   // libcloudph++ dry_distros with the number of SDs specified per distribution;
   // a total sd_conc is split between distributions proportionally to their ln(rd) ranges,
   // like libcloudph++ did when sd_conc was common to all distributions
@@ -63,26 +103,24 @@ namespace detail
   {
     if (sd_conc > 0 && sd_const_multi > 0)
       throw std::runtime_error("UWLCM: sd_conc and sd_const_multi cannot be used at the same time");
+    if (sd_conc == 0 && sd_const_multi == 0)
+      throw std::runtime_error("UWLCM: either sd_conc or sd_const_multi has to be positive");
 
-    std::vector<double> rng;
-    double tot_rng = 0;
-    for (auto const &spec : specs)
+    std::vector<unsigned long long> n_sd(specs.size(), 0);
+    if (sd_conc > 0)
     {
-      rng.push_back(sd_conc > 0 && !user_rd_range ? lnrd_range(*spec.n_of_lnrd) : 1.);
-      tot_rng += rng.back();
+      std::vector<double> rng;
+      for (auto const &spec : specs)
+        rng.push_back(user_rd_range ? 1. : lnrd_range(*spec.n_of_lnrd));
+      n_sd = split_sd_conc(rng, sd_conc);
     }
 
     libcloudphxx::lgrngn::dry_distros_t<real_t> dry_distros;
     for (std::size_t i = 0; i < specs.size(); ++i)
-    {
-      const unsigned long long n_sd = sd_conc > 0
-        ? std::max<unsigned long long>(1, rng[i] / tot_rng * sd_conc + 0.5)
-        : 0;
       dry_distros.emplace(
-        std::make_tuple(specs[i].kappa, specs[i].soluble_fraction, n_sd, sd_const_multi),
+        std::make_tuple(specs[i].kappa, specs[i].soluble_fraction, n_sd[i], sd_const_multi),
         specs[i].n_of_lnrd
       );
-    }
     return dry_distros;
   }
 };

@@ -126,7 +126,12 @@ void setopts_micro(
 
   // total number of SDs per cell, split between dry_distros below
   const unsigned long long sd_conc = vm["sd_conc"].as<unsigned long long>();
-  const unsigned long long sd_const_multi = vm["sd_const_multi"].as<double>();
+  // parsed as double for backward compatibility (e.g. --sd_const_multi=1e5), but libcloudph++ expects an integer
+  const double sd_const_multi_dbl = vm["sd_const_multi"].as<double>();
+  if (!std::isfinite(sd_const_multi_dbl) || sd_const_multi_dbl < 0 || sd_const_multi_dbl != std::floor(sd_const_multi_dbl)
+      || sd_const_multi_dbl >= 18446744073709551616.) // 2^64
+    throw std::runtime_error("UWLCM: sd_const_multi has to be a non-negative integer");
+  const unsigned long long sd_const_multi = sd_const_multi_dbl;
 
   rt_params.cloudph_opts_init.rd_min = vm["rd_min"].as<setup::real_t>();
   rt_params.cloudph_opts_init.rd_max = vm["rd_max"].as<setup::real_t>();
