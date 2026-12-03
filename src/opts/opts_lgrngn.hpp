@@ -115,7 +115,7 @@ void setopts_micro(
   // async is only meaningful for CUDA and multi_CUDA backends; for other backends it is ignored
   if (backend_str != "CUDA" && backend_str != "multi_CUDA")
     rt_params.async = false;
-  #if defined(USE_MPI) && !defined(LIBMPDATAXX_MPI_THREAD_MULTIPLE)
+  #if defined(USE_MPI) && (!defined(LIBMPDATAXX_MPI_THREAD_MULTIPLE) || (LIBMPDATAXX_MPI_THREAD_MULTIPLE == 0))
     if(rt_params.async) throw std::runtime_error("async==1 doesn't work for MPI builds without multiple threading. Set async=0 or compile with -DLIBMPDATAXX_MPI_THREAD_MULTIPLE=1.");
     if(backend_str == "multi_CUDA") throw std::runtime_error("multi_CUDA backend with MPI requires multiple threading support. Set async=0 or compile with -DLIBMPDATAXX_MPI_THREAD_MULTIPLE=1.");
   #endif
