@@ -24,7 +24,7 @@
  * - The function uses MPI-style barriers (`mem->barrier()`) to synchronize ranks during
  *   parallel initialization.
  * - `rank == 0` is responsible for assertions, setting up options, and recording auxiliary data.
- * - CUDA backend-specific options are adjusted automatically, including async mode.
+ * - The async mode is validated (and disabled for non-CUDA backends) during option parsing in setopts_micro.
  * - Microphysics options are recorded into groups like "lgrngn" and "user_params".
  */
 template <class ct_params_t>
@@ -43,9 +43,6 @@ void slvr_lgrngn<ct_params_t>::hook_ante_loop(int nt)
       params.cloudph_opts.src = true;
 
     params.cloudph_opts.rlx = false;
-
-    // async does not make sense without CUDA
-    if (params.backend != libcloudphxx::lgrngn::CUDA && params.backend != libcloudphxx::lgrngn::multi_CUDA) params.async = false;
 
     params.cloudph_opts_init.dt = params.dt; // advection timestep = microphysics timestep
 

@@ -57,7 +57,7 @@ void setopts_micro(
   po::options_description opts("Lagrangian microphysics options"); 
   opts.add_options()
     ("backend", po::value<std::string>()->required() , "one of: CUDA, multi_CUDA, OpenMP, serial")
-    ("async", po::value<bool>()->default_value(true), "use CPU for advection while GPU does micro (ignored if backend != CUDA)")
+    ("async", po::value<bool>()->default_value(true), "use CPU for advection while GPU does micro (ignored if backend is not CUDA or multi_CUDA; in MPI builds requires -DLIBMPDATAXX_MPI_THREAD_MULTIPLE)")
     ("sd_conc", po::value<unsigned long long>()->required() , "super-droplet number per grid cell (unsigned long long)")
     ("sd_const_multi", po::value<double>()->default_value(0) , "multiplicity in constant multiplicity mode (double)")
     // processes
@@ -114,6 +114,24 @@ void setopts_micro(
   else if (backend_str == "serial") rt_params.backend = libcloudphxx::lgrngn::serial;
 
   rt_params.async = vm["async"].as<bool>();
+  // async is only meaningful for CUDA and multi_CUDA backends; for other backends it is ignored
+  if (backend_str != "CUDA" && backend_str != "multi_CUDA")
+    rt_params.async = false;
+  // libmpdata++ requests MPI_THREAD_MULTIPLE iff LIBMPDATAXX_MPI_THREAD_MULTIPLE is defined (regardless of its value),
+  // otherwise MPI_THREAD_SERIALIZED, with which MPI calls from the async micro thread would race with the advection threads
+  #if defined(USE_MPI) && !defined(LIBMPDATAXX_MPI_THREAD_MULTIPLE)
+    if(rt_params.async)
+    {
+      if(vm["async"].defaulted())
+      {
+        std::cerr << "UWLCM: async disabled, because it requires MPI multiple-threading support (compile with -DLIBMPDATAXX_MPI_THREAD_MULTIPLE)" << std::endl;
+        rt_params.async = false;
+      }
+      else
+        throw std::runtime_error("UWLCM: async==1 doesn't work for MPI builds without multiple threading. Set async=0 or compile with -DLIBMPDATAXX_MPI_THREAD_MULTIPLE.");
+    }
+    if(backend_str == "multi_CUDA") throw std::runtime_error("UWLCM: multi_CUDA backend with MPI requires MPI multiple-threading support. Compile with -DLIBMPDATAXX_MPI_THREAD_MULTIPLE.");
+  #endif
   rt_params.gccn = vm["gccn"].as<setup::real_t>();
   rt_params.outfreq_spec = vm["outfreq_spec"].as<int>();
   if(rt_params.outfreq_spec == 0) rt_params.outfreq_spec = user_params.outfreq;
